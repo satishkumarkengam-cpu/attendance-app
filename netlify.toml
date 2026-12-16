@@ -1,0 +1,19 @@
+# Manager website for the attendance app.
+# The billing PC uploads punches here; the manager views them from anywhere.
+[build]
+  publish = "web"
+  functions = "netlify/functions"
+  command = ""
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  node_bundler = "esbuild"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"

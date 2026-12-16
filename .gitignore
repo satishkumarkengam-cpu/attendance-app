@@ -1,0 +1,7 @@
+node_modules/
+attendance.db*
+backups/
+photos/
+window-profile/
+dist/
+build/
