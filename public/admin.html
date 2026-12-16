@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attendance · Admin</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/app.ico">
+</head>
+<body>
+<header>
+  <h1>Admin</h1>
+  <div class="right">
+    <a href="/">← Back to punch screen</a>
+    <button id="logoutBtn" hidden>Lock admin</button>
+  </div>
+</header>
+
+<main>
+  <!-- Login -->
+  <div class="card" id="loginCard" hidden style="max-width:380px;margin:8vh auto">
+    <h2 id="loginTitle">Admin login</h2>
+    <p class="muted" id="loginHint"></p>
+    <form id="loginForm">
+      <label>Admin password</label><input id="pw" type="password" autofocus>
+      <p></p><button class="primary" style="width:100%">Continue</button>
+      <div class="msg err" id="loginMsg"></div>
+    </form>
+  </div>
+
+  <div id="adminView" hidden>
+    <!-- Today -->
+    <div class="card">
+      <h2>Today</h2>
+      <div id="today"></div>
+    </div>
+
+    <!-- Report -->
+    <div class="card">
+      <h2>Attendance report</h2>
+      <div class="row noprint">
+        <div><label>From</label><input type="date" id="from"></div>
+        <div><label>To</label><input type="date" id="to"></div>
+        <div><label>Employee</label><select id="empFilter"><option value="">All employees</option></select></div>
+        <button class="primary" id="runReport">Show</button>
+        <button class="secondary" id="csv">Download CSV</button>
+        <button class="secondary" onclick="window.print()">Print</button>
+      </div>
+      <p></p>
+      <div id="summary"></div>
+      <table>
+        <thead><tr><th>Employee</th><th>Date</th><th>In</th><th>Out</th><th>Hours</th><th class="noprint"></th></tr></thead>
+        <tbody id="report"></tbody>
+      </table>
+      <p class="muted">Click a photo to enlarge it. Check that the face matches the name: this is how you catch someone punching for a colleague.</p>
+    </div>
+
+    <!-- Employees -->
+    <div class="card noprint">
+      <h2>Employees</h2>
+      <form id="addForm" class="row">
+        <div><label>Full name</label><input id="eName" required></div>
+        <div><label>PIN (4–6 digits)</label><input id="ePin" required inputmode="numeric" pattern="\d{4,6}" maxlength="6"></div>
+        <button class="primary">Add employee</button>
+      </form>
+      <div id="empMsg" class="msg"></div>
+      <table><thead><tr><th>Name</th><th>Status</th><th></th></tr></thead><tbody id="emps"></tbody></table>
+      <p class="muted">Tell each employee to keep their PIN secret. If you think someone knows another person's PIN, reset it.</p>
+    </div>
+
+    <!-- Cloud sync -->
+    <div class="card noprint">
+      <h2>Manager website (view attendance from anywhere)</h2>
+      <div id="cloudStatus" class="status info">Loading…</div>
+      <p class="muted">Every punch and photo is copied to your Netlify website, so the manager can see attendance from any phone or laptop.
+        Punching here always works, even without internet; waiting punches are uploaded when the internet is back.</p>
+      <div class="row">
+        <div><label>Website address</label><input id="cloudUrl" placeholder="https://your-site.netlify.app"></div>
+        <div><label>Sync key (the same SYNC_KEY you set in Netlify)</label><input id="cloudKey" type="password" autocomplete="off" placeholder="paste sync key"></div>
+      </div>
+      <p></p>
+      <div class="row" style="justify-content:flex-start">
+        <button class="primary" id="cloudSave">Connect</button>
+        <button class="secondary" id="genKey">Create a new sync key</button>
+        <button class="secondary" id="cloudNow">Upload now</button>
+        <button class="secondary" id="cloudResync">Upload everything again</button>
+        <button class="secondary" id="cloudOff">Disconnect</button>
+      </div>
+      <div id="keyBox" class="status warn" hidden style="margin-top:12px">
+        New sync key (copy it now; it is shown only once):<br>
+        <code id="newKey" style="font-size:15px;user-select:all;word-break:break-all"></code>
+        <button class="small" id="copyKey">Copy</button><br>
+        1) In Netlify: <b>Site configuration → Environment variables</b>, set <b>SYNC_KEY</b> to this value and redeploy.
+        2) It is already filled in above: click <b>Connect</b>.
+      </div>
+      <div id="cloudMsg" class="msg"></div>
+    </div>
+
+    <!-- Settings -->
+    <div class="card noprint">
+      <h2>Settings</h2>
+      <div class="row">
+        <div><label>Business name (shown on the punch screen)</label><input id="bizName"></div>
+        <button class="primary" id="saveBiz">Save</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div><label>Current admin password</label><input id="curPw" type="password"></div>
+        <div><label>New admin password</label><input id="newPw" type="password"></div>
+        <button class="secondary" id="savePw">Change password</button>
+      </div>
+      <div id="setMsg" class="msg"></div>
+      <p class="muted">Data, photos and daily backups are stored in: <b id="dataFolder"></b>. Copy the <b>backups</b> and <b>photos</b> folders to a USB drive or Google Drive now and then.</p>
+    </div>
+  </div>
+</main>
+
+<div class="overlay" id="photoBox" hidden onclick="this.hidden=true"><img class="photo-view" id="photoBig"></div>
+
+<script src="/common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let reportData = [], employees = [];
+
+async function init() {
+  try { await api('/api/admin/check'); showAdmin(); }
+  catch {
+    const k = await api('/api/kiosk');
+    $('loginTitle').textContent = k.admin_set ? 'Admin login' : 'Create admin password';
+    $('loginHint').textContent = k.admin_set ? '' : 'First time here: choose a password for the owner/manager. Do not share it with employees.';
+    $('loginCard').hidden = false;
+    $('pw').focus();
+  }
+}
+$('loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api('/api/admin/login', 'POST', { password: $('pw').value }); $('pw').value = ''; showAdmin(); }
+  catch (err) { $('loginMsg').textContent = err.message; }
+};
+$('logoutBtn').onclick = async () => { await api('/api/admin/logout', 'POST'); location.href = '/'; };
+
+// ----- Manager website (cloud sync) -----
+function agoTxt(iso) {
+  const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : fmtDate(iso) + ' ' + fmtTime(iso);
+}
+let cloudFilled = false;
+async function loadCloud() {
+  const c = await call('/api/admin/cloud');
+  // Fill the address once (never overwrite what the owner is typing).
+  if (!cloudFilled) { $('cloudUrl').value = c.url; cloudFilled = true; }
+  $('cloudKey').placeholder = c.key_set ? '•••••••• (saved; leave empty to keep it)' : 'paste sync key';
+  $('cloudOff').hidden = $('cloudNow').hidden = $('cloudResync').hidden = !c.connected;
+  const waiting = c.pending.records + c.pending.photos;
+  const s = $('cloudStatus');
+  if (!c.connected) { s.className = 'status info'; s.textContent = 'Not connected. Enter your Netlify website address and sync key, then click Connect.'; return; }
+  if (c.last_error) {
+    s.className = 'status bad';
+    s.textContent = `✗ Last upload failed: ${c.last_error}. ${waiting} item(s) waiting; it retries every minute.`;
+  } else if (waiting || c.running) {
+    s.className = 'status warn';
+    s.textContent = `⟳ Uploading… ${c.pending.records} record(s) and ${c.pending.photos} photo(s) waiting.`;
+  } else {
+    s.className = 'status ok';
+    s.textContent = `✓ Connected to ${c.url}. Everything is uploaded${c.last_ok ? ' (last upload ' + agoTxt(c.last_ok) + ')' : ''}.`;
+  }
+}
+$('cloudSave').onclick = async () => {
+  $('cloudMsg').className = 'msg'; $('cloudMsg').textContent = 'Connecting…';
+  try {
+    await call('/api/admin/cloud', 'PUT', { url: $('cloudUrl').value, key: $('cloudKey').value });
+    $('cloudKey').value = ''; $('keyBox').hidden = true;
+    $('cloudMsg').textContent = 'Connected. Past records are being uploaded now.';
+  } catch (e) { $('cloudMsg').className = 'msg err'; $('cloudMsg').textContent = e.message; }
+  loadCloud();
+};
+$('genKey').onclick = () => {
+  const b = new Uint8Array(24); crypto.getRandomValues(b);
+  const key = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  $('newKey').textContent = key; $('cloudKey').value = key; $('keyBox').hidden = false;
+};
+$('copyKey').onclick = () => { navigator.clipboard.writeText($('newKey').textContent); $('copyKey').textContent = 'Copied'; };
+$('cloudNow').onclick = async () => { await call('/api/admin/cloud/sync-now', 'POST'); setTimeout(loadCloud, 1500); };
+$('cloudResync').onclick = async () => {
+  if (!confirm('Upload all records and photos again? Only needed if the website is missing something.')) return;
+  await call('/api/admin/cloud/resync', 'POST'); loadCloud();
+};
+$('cloudOff').onclick = async () => {
+  if (!confirm('Disconnect from the manager website? Punches will no longer be uploaded.')) return;
+  await call('/api/admin/cloud', 'PUT', { disconnect: true }); $('cloudUrl').value = ''; loadCloud();
+};
+setInterval(() => { if (!$('adminView').hidden) loadCloud().catch(() => {}); }, 5000);
+
+async function showAdmin() {
+  $('loginCard').hidden = true; $('adminView').hidden = false; $('logoutBtn').hidden = false;
+  const today = localDay(new Date());
+  $('from').value = today; $('to').value = today;
+  const s = await api('/api/admin/settings');
+  $('bizName').value = s.business_name; $('dataFolder').textContent = s.data_folder;
+  await loadEmployees(); loadReport(); loadCloud();
+}
+
+// If the admin session expires, go back to login.
+async function call(...args) {
+  try { return await api(...args); }
+  catch (e) { if (e.status === 401) location.reload(); throw e; }
+}
+
+// ----- Employees + Today -----
+async function loadEmployees() {
+  employees = await call('/api/admin/employees');
+  const active = employees.filter(e => e.active);
+  const inNow = active.filter(e => e.in_since && !e.stale);
+  const stale = active.filter(e => e.stale);
+  $('today').innerHTML = `
+    <p><b>${inNow.length}</b> of ${active.length} employees are in right now${inNow.length ? ': ' + inNow.map(e => `${esc(e.name)} <span class="muted">(since ${fmtTime(e.in_since)})</span>`).join(', ') : ''}.</p>
+    ${stale.map(e => `<div class="status warn">${esc(e.name)} did not punch out on ${fmtDate(e.in_since)}. Fix it in the report (choose that date, click Edit).</div>`).join('')}`;
+  $('emps').innerHTML = employees.map(e => `
+    <tr style="${e.active ? '' : 'opacity:.5'}">
+      <td>${esc(e.name)}</td>
+      <td>${!e.active ? 'Removed' : e.in_since && !e.stale ? '<span class="pill ok">IN since ' + fmtTime(e.in_since) + '</span>' : '<span class="muted">OUT</span>'}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="small" onclick="renameEmp(${e.id})">Rename</button>
+        <button class="small" onclick="resetPin(${e.id})">Reset PIN</button>
+        <button class="small" onclick="setActive(${e.id}, ${!e.active})">${e.active ? 'Remove' : 'Restore'}</button>
+      </td>
+    </tr>`).join('') || '<tr><td colspan="3" class="muted">No employees yet. Add them above.</td></tr>';
+  const sel = $('empFilter'), v = sel.value;
+  sel.innerHTML = '<option value="">All employees</option>' + employees.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join('');
+  sel.value = v;
+}
+$('addForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await call('/api/admin/employees', 'POST', { name: $('eName').value, pin: $('ePin').value });
+    $('empMsg').className = 'msg'; $('empMsg').textContent = `Added ${$('eName').value}. Tell them their PIN privately.`;
+    e.target.reset(); loadEmployees();
+  } catch (err) { $('empMsg').className = 'msg err'; $('empMsg').textContent = err.message; }
+};
+async function resetPin(id) {
+  const pin = prompt('New PIN (4–6 digits):');
+  if (!pin) return;
+  try { await call('/api/admin/employees/' + id, 'PATCH', { pin }); alert('PIN changed.'); } catch (e) { alert(e.message); }
+}
+async function renameEmp(id) {
+  const e = employees.find(x => x.id === id);
+  const name = prompt('Name:', e.name);
+  if (!name) return;
+  try { await call('/api/admin/employees/' + id, 'PATCH', { name }); loadEmployees(); loadReport(); } catch (err) { alert(err.message); }
+}
+async function setActive(id, active) {
+  if (!active && !confirm('Remove this employee from the punch screen? Their past attendance is kept.')) return;
+  try { await call('/api/admin/employees/' + id, 'PATCH', { active }); loadEmployees(); } catch (e) { alert(e.message); }
+}
+
+// ----- Report -----
+function photoCell(file) {
+  return file ? `<img class="thumb" src="/api/admin/photo/${file}" onclick="viewPhoto(this.src)" loading="lazy">` : '<span class="nophoto">no photo</span>';
+}
+function viewPhoto(src) { $('photoBig').src = src; $('photoBox').hidden = false; }
+
+async function loadReport() {
+  const from = new Date($('from').value + 'T00:00:00');
+  const to = new Date($('to').value + 'T00:00:00'); to.setDate(to.getDate() + 1);
+  reportData = await call(`/api/admin/report?from=${from.toISOString()}&to=${to.toISOString()}`);
+  const f = $('empFilter').value;
+  if (f) reportData = reportData.filter(r => String(r.employee_id) === f);
+
+  const totals = {};
+  reportData.forEach(r => {
+    const t = totals[r.name] ||= { h: 0, days: new Set() };
+    if (r.punch_out) t.h += hoursNum(r.punch_in, r.punch_out);
+    t.days.add(localDay(r.punch_in));
+  });
+  $('summary').innerHTML = Object.keys(totals).length
+    ? '<p>' + Object.entries(totals).map(([n, t]) => `<b>${esc(n)}</b>: ${t.days.size} day${t.days.size > 1 ? 's' : ''}, ${t.h.toFixed(1)} h`).join(' &nbsp;·&nbsp; ') + '</p>' : '';
+  $('report').innerHTML = reportData.map(r => `
+    <tr>
+      <td>${esc(r.name)}</td>
+      <td>${fmtDate(r.punch_in)}</td>
+      <td>${photoCell(r.photo_in)} ${fmtTime(r.punch_in)}</td>
+      <td>${r.punch_out ? photoCell(r.photo_out) + ' ' + fmtTime(r.punch_out) : '<span class="pill warn">not punched out</span>'}</td>
+      <td>${r.punch_out ? hours(r.punch_in, r.punch_out) : ''}${r.edited ? ' <span class="pill info" title="Changed by admin">edited</span>' : ''}</td>
+      <td class="noprint" style="white-space:nowrap"><button class="small" onclick="editPunch(${r.id})">Edit</button> <button class="small" onclick="deletePunch(${r.id})">Delete</button></td>
+    </tr>`).join('') || '<tr><td colspan="6" class="muted">No punches in this period.</td></tr>';
+}
+$('runReport').onclick = loadReport;
+$('empFilter').onchange = loadReport;
+
+function hhmm(iso) { const d = new Date(iso); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+function atTime(baseIso, t) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(t.trim());
+  if (!m || m[1] > 23 || m[2] > 59) throw new Error('Use HH:MM, for example 18:30');
+  const d = new Date(baseIso); d.setHours(+m[1], +m[2], 0, 0); return d;
+}
+async function editPunch(id) {
+  const r = reportData.find(x => x.id === id);
+  const tin = prompt(`${r.name}, ${fmtDate(r.punch_in)}\nPunch IN time (24-hour HH:MM):`, hhmm(r.punch_in));
+  if (tin === null) return;
+  const tout = prompt('Punch OUT time (24-hour HH:MM). Leave empty if still working:', r.punch_out ? hhmm(r.punch_out) : '');
+  if (tout === null) return;
+  try {
+    const pin = atTime(r.punch_in, tin);
+    let pout = null;
+    if (tout.trim()) { pout = atTime(r.punch_in, tout); if (pout <= pin) pout.setDate(pout.getDate() + 1); } // night shift
+    await call('/api/admin/punches/' + id, 'PATCH', { punch_in: pin.toISOString(), punch_out: pout ? pout.toISOString() : null });
+    loadReport(); loadEmployees();
+  } catch (e) { alert(e.message); }
+}
+async function deletePunch(id) {
+  if (!confirm('Delete this punch?')) return;
+  await call('/api/admin/punches/' + id, 'DELETE'); loadReport(); loadEmployees();
+}
+
+$('csv').onclick = () => {
+  const lines = [['Employee', 'Date', 'Punch in', 'Punch out', 'Hours', 'Photo in', 'Photo out', 'Edited by admin']];
+  reportData.slice().reverse().forEach(r => lines.push([r.name, localDay(r.punch_in), fmtTime(r.punch_in), r.punch_out ? fmtTime(r.punch_out) : '',
+    r.punch_out ? hoursNum(r.punch_in, r.punch_out).toFixed(2) : '', r.photo_in ? 'yes' : 'no', r.photo_out ? 'yes' : (r.punch_out ? 'no' : ''), r.edited ? 'yes' : '']));
+  const csv = lines.map(l => l.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' }));
+  a.download = `attendance_${$('from').value}_to_${$('to').value}.csv`;
+  a.click();
+};
+
+// ----- Settings -----
+$('saveBiz').onclick = async () => {
+  try { await call('/api/admin/settings', 'PUT', { business_name: $('bizName').value }); $('setMsg').className = 'msg'; $('setMsg').textContent = 'Saved.'; }
+  catch (e) { $('setMsg').className = 'msg err'; $('setMsg').textContent = e.message; }
+};
+$('savePw').onclick = async () => {
+  try {
+    await call('/api/admin/settings', 'PUT', { current_password: $('curPw').value, new_password: $('newPw').value });
+    $('curPw').value = $('newPw').value = '';
+    $('setMsg').className = 'msg'; $('setMsg').textContent = 'Admin password changed.';
+  } catch (e) { $('setMsg').className = 'msg err'; $('setMsg').textContent = e.message; }
+};
+
+init();
+</script>
+</body>
+</html>

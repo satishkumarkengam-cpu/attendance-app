@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Attendance · Manager</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="biz">Attendance</h1>
+    <div class="sync" id="syncInfo"></div>
+  </div>
+  <div class="right"><button id="refreshBtn" hidden>Refresh</button><button id="logoutBtn" hidden>Log out</button></div>
+</header>
+
+<main>
+  <!-- Login -->
+  <div class="card" id="loginCard" hidden style="max-width:380px;margin:8vh auto">
+    <h2>Manager login</h2>
+    <form id="loginForm">
+      <label>Password</label><input id="pw" type="password" autocomplete="current-password">
+      <p></p><button class="primary" style="width:100%">Log in</button>
+      <div class="msg err" id="loginMsg"></div>
+    </form>
+  </div>
+
+  <div id="appView" hidden>
+    <div id="staleWarn"></div>
+
+    <!-- Today -->
+    <div class="card">
+      <h2 id="todayTitle">Today</h2>
+      <div class="counts" id="counts"></div>
+      <div class="today" id="today"></div>
+    </div>
+
+    <!-- Report -->
+    <div class="card">
+      <h2>Attendance report</h2>
+      <div class="row">
+        <div><label>From</label><input type="date" id="from"></div>
+        <div><label>To</label><input type="date" id="to"></div>
+        <div><label>Employee</label><select id="empFilter"><option value="">All employees</option></select></div>
+        <button class="primary" id="runReport">Show</button>
+        <button class="secondary" id="csv">CSV</button>
+      </div>
+      <p></p>
+      <div id="summary"></div>
+      <table>
+        <thead><tr><th>Employee</th><th>Date</th><th>In</th><th>Out</th><th>Hours</th></tr></thead>
+        <tbody id="report"></tbody>
+      </table>
+      <p class="muted">Tap a photo to enlarge it. Times are uploaded from the billing PC; "edited" means the owner changed it there.</p>
+    </div>
+  </div>
+</main>
+
+<div class="overlay" id="photoBox" hidden onclick="this.hidden=true"><img class="photo-view" id="photoBig" alt=""></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

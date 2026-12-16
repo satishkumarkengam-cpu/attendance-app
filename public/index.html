@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attendance</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/app.ico">
+</head>
+<body>
+<header><h1 id="business">Attendance</h1></header>
+<main>
+  <div class="clockbar"><div class="time" id="time"></div><div class="date" id="date"></div></div>
+  <div class="hint">Tap your name to punch in or out</div>
+  <div class="names" id="names"></div>
+</main>
+<button class="adminlink" onclick="location.href='/admin.html'">Admin</button>
+<span id="ver" style="position:fixed;left:14px;bottom:12px;color:#9ca3af;font-size:12px"></span>
+
+<!-- PIN dialog -->
+<div class="overlay" id="pinBox" hidden>
+  <div class="dialog" id="pinDialog">
+    <h2 id="pinName"></h2>
+    <div class="muted" id="pinAction"></div>
+    <video class="cam" id="cam" autoplay playsinline muted></video>
+    <div class="muted" id="camNote"></div>
+    <div class="dots" id="dots"></div>
+    <div class="msg err" id="pinMsg"></div>
+    <div class="pad" id="pad"></div>
+    <p></p><button class="secondary" style="width:100%" onclick="closePin()">Cancel</button>
+  </div>
+</div>
+
+<!-- Result -->
+<div class="overlay" id="resultBox" hidden>
+  <div class="dialog result" id="result"></div>
+</div>
+
+<canvas id="snap" width="480" height="360" hidden></canvas>
+
+<script src="/common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let shownVersion = null, employees = [], current = null, pin = '', stream = null, busy = false, resultTimer = null, idleTimer = null;
+
+function tick() {
+  const d = new Date();
+  $('time').textContent = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  $('date').textContent = d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+setInterval(tick, 1000); tick();
+
+async function load() {
+  const d = await api('/api/kiosk');
+  document.title = d.business;
+  $('business').textContent = d.business;
+  employees = d.employees;
+  // If the app was updated while this window stayed open, reload to get the new screens.
+  if (shownVersion && d.version !== shownVersion) return location.reload();
+  shownVersion = d.version;
+  $('ver').textContent = 'v' + d.version;
+  $('names').innerHTML = employees.map(e => {
+    const t = e.today; // today's latest punch, or null
+    const photo = t && (t.punch_out && t.photo_out ? t.photo_out : t.photo_in);
+    const dateTxt = t ? new Date(t.punch_in).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    return `
+    <div class="name ${e.in_since ? 'isin' : ''}" onclick="openPin(${e.id})">
+      <div class="ninfo">
+        <div class="nm">${esc(e.name)}</div>
+        ${t ? `
+          <div class="tm">IN <b>${fmtTime(t.punch_in)}</b>${t.punch_out ? ` &nbsp;→&nbsp; OUT <b>${fmtTime(t.punch_out)}</b>` : ''}</div>
+          <div class="dt">${dateTxt}${t.punch_out ? ' · ' + hours(t.punch_in, t.punch_out) : ''}</div>`
+          : `<div class="dt">Not punched in today</div>`}
+        <span class="st">${e.in_since ? '● IN now' : t ? 'OUT' : ''}</span>
+      </div>
+      ${photo ? `<img class="face" src="/api/kiosk/photo/${photo}" alt="">` : `<div class="face noface ${t ? 'nf-txt' : ''}">${t ? 'no photo' : '👤'}</div>`}
+    </div>`;
+  }).join('') ||
+    `<div class="empty" style="grid-column:1/-1">No employees yet.<br>Click <b>Admin</b> (bottom right) to ${d.admin_set ? 'add employees' : 'set an admin password and add employees'}.</div>`;
+}
+
+// ----- PIN pad -----
+$('pad').innerHTML = [1,2,3,4,5,6,7,8,9].map(n => `<button onclick="press('${n}')">${n}</button>`).join('') +
+  `<button onclick="press('del')">⌫</button><button onclick="press('0')">0</button><button class="go" onclick="submitPin()">OK</button>`;
+
+async function startCamera() {
+  $('camNote').textContent = '';
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+    $('cam').srcObject = stream;
+    $('cam').hidden = false;
+  } catch (e) {
+    $('cam').hidden = true;
+    $('camNote').textContent = '⚠ Camera not available. Punch will be saved without a photo.';
+  }
+}
+function stopCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+}
+function takePhoto(label) {
+  const v = $('cam');
+  if (!stream || !v.videoWidth) return null;
+  const c = $('snap'), ctx = c.getContext('2d');
+  c.width = 640; c.height = Math.round(640 * v.videoHeight / v.videoWidth);
+  ctx.drawImage(v, 0, 0, c.width, c.height);
+  // Stamp: name + IN/OUT + date and time, on a dark band at the bottom.
+  const now = new Date();
+  const line1 = `${label.name}  ·  PUNCH ${label.action}`;
+  const line2 = now.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) +
+    '  ' + now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + '  ·  ' + document.title;
+  ctx.fillStyle = 'rgba(0,0,0,0.65)';
+  ctx.fillRect(0, c.height - 70, c.width, 70);
+  ctx.fillStyle = label.action === 'IN' ? '#4ade80' : '#fb923c';
+  ctx.font = 'bold 26px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText(line1, 14, c.height - 40);
+  ctx.fillStyle = '#fff';
+  ctx.font = '20px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText(line2, 14, c.height - 13);
+  return c.toDataURL('image/jpeg', 0.75);
+}
+// Small copy (160 px wide) used in lists on the manager website.
+function makeThumb() {
+  const c = $('snap');
+  if (!c.width) return null;
+  const t = document.createElement('canvas');
+  t.width = 160; t.height = Math.round(160 * c.height / c.width);
+  t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+  return t.toDataURL('image/jpeg', 0.7);
+}
+
+function resetIdle() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(closePin, 30000); // close if left open
+}
+
+function openPin(id) {
+  current = employees.find(e => e.id === id);
+  pin = ''; renderDots(); $('pinMsg').textContent = '';
+  $('pinName').textContent = current.name;
+  $('pinAction').textContent = current.in_since ? 'Enter your PIN to punch OUT' : 'Enter your PIN to punch IN';
+  $('pinBox').hidden = false;
+  startCamera(); resetIdle();
+}
+function closePin() {
+  $('pinBox').hidden = true; stopCamera(); clearTimeout(idleTimer); current = null;
+}
+function renderDots() { $('dots').textContent = '●'.repeat(pin.length) || ' '; }
+function press(k) {
+  resetIdle();
+  $('pinMsg').textContent = '';
+  if (k === 'del') pin = pin.slice(0, -1);
+  else if (pin.length < 6) pin += k;
+  renderDots();
+}
+document.addEventListener('keydown', (e) => {
+  if ($('pinBox').hidden) { if (!$('resultBox').hidden && (e.key === 'Enter' || e.key === 'Escape')) closeResult(); return; }
+  if (/^\d$/.test(e.key)) press(e.key);
+  else if (e.key === 'Backspace') press('del');
+  else if (e.key === 'Enter') submitPin();
+  else if (e.key === 'Escape') closePin();
+});
+
+async function submitPin() {
+  if (busy || !current) return;
+  if (pin.length < 4) { $('pinMsg').textContent = 'Enter your 4–6 digit PIN'; return; }
+  busy = true;
+  try {
+    const photo = takePhoto({ name: current.name, action: current.in_since ? 'OUT' : 'IN' });
+    const thumb = photo ? makeThumb() : null;
+    const r = await api('/api/kiosk/punch', 'POST', { employee_id: current.id, pin, photo, thumb });
+    closePin();
+    showResult(r, r.photo ? photo : null);
+  } catch (e) {
+    pin = ''; renderDots();
+    $('pinMsg').textContent = e.message;
+  } finally { busy = false; load(); }
+}
+
+// Confirmation card: photo + name + IN/OUT + date and time, meant to be photographed
+// by the employee and sent to the owner. Stays up for 30 seconds or until "Done".
+function showResult(r, photo) {
+  const isIn = r.action === 'in';
+  const color = isIn ? '#16a34a' : '#ea580c';
+  $('result').innerHTML = `
+    <div class="rc-head" style="background:${color}">PUNCHED ${isIn ? 'IN' : 'OUT'} ${isIn ? '✅' : '👋'}</div>
+    ${photo ? `<img class="rc-photo" src="${photo}" alt="Punch photo">` : '<p class="status bad">No photo was taken (camera not available).</p>'}
+    <h2>${esc(r.name)}</h2>
+    <div class="rc-time">${fmtTime(r.time)}</div>
+    <div class="rc-date">${new Date(r.time).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
+    ${!isIn ? `<p class="rc-day">Today: IN ${fmtTime(r.punch_in)} → OUT ${fmtTime(r.time)} · worked <b>${hours(r.punch_in, r.time)}</b></p>` : ''}
+    ${r.missed_out ? `<p class="status warn">You did not punch out on ${fmtDate(r.missed_out)}. Please tell your manager.</p>` : ''}
+    <p class="muted">📷 Take a photo of this screen and send it to your manager.</p>
+    <button class="primary" style="width:100%" onclick="closeResult()">Done</button>`;
+  $('result').style.borderTop = 'none';
+  $('resultBox').hidden = false;
+  clearTimeout(resultTimer);
+  resultTimer = setTimeout(closeResult, 30000);
+}
+function closeResult() { $('resultBox').hidden = true; }
+
+load();
+setInterval(() => { if ($('pinBox').hidden) load(); }, 60000);
+</script>
+</body>
+</html>
