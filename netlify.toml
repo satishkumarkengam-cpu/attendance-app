@@ -3,7 +3,7 @@
 [build]
   publish = "web"
   functions = "netlify/functions"
-  command = ""
+  command = "npm run build"
 
 [build.environment]
   NODE_VERSION = "22"
