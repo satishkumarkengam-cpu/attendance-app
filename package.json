@@ -4,6 +4,7 @@
   "description": "Attendance: billing-PC punch screen with webcam photos + manager website on Netlify",
   "scripts": {
     "start": "node server.js",
+    "build": "echo Nothing to build: the website in web/ is plain files",
     "build-exe": "./build-exe.sh"
   },
   "keywords": [],
