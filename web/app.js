@@ -14,9 +14,13 @@ async function api(url, method = 'GET', body) {
   return data;
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmtTime = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-const fmtDate = (iso) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-const localDay = (d) => new Date(d).toLocaleDateString('en-CA');
+// All dates and times are shown in the shop's time zone (India), wherever the manager is.
+const SHOP_TZ = 'Asia/Kolkata';
+const SHOP_TZ_LABEL = 'IST';
+const fmtTime = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: SHOP_TZ });
+const fmtDate = (iso) => new Date(iso).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: SHOP_TZ });
+const localDay = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: SHOP_TZ }); // YYYY-MM-DD in India
+const shopHour = () => Number(new Date().toLocaleString('en-US', { hour: 'numeric', hour12: false, timeZone: SHOP_TZ })) % 24;
 const hoursNum = (a, b) => ((b ? new Date(b) : new Date()) - new Date(a)) / 3600000;
 function hours(a, b) { const m = Math.round(hoursNum(a, b) * 60); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; }
 function ago(iso) {
@@ -51,8 +55,7 @@ function start() {
   $('loginCard').hidden = true; $('appView').hidden = false;
   $('logoutBtn').hidden = false; $('refreshBtn').hidden = false;
   const today = localDay(new Date());
-  const weekAgo = new Date(); weekAgo.setDate(weekAgo.getDate() - 6);
-  $('from').value = localDay(weekAgo); $('to').value = today;
+  $('from').value = localDay(Date.now() - 6 * 86400000); $('to').value = today;
   loadToday(); loadReport();
 }
 $('refreshBtn').onclick = () => { loadToday(); loadReport(); };
@@ -72,12 +75,13 @@ async function loadToday() {
   employees = d.employees;
   fillEmployeeFilter();
 
-  $('syncInfo').textContent = d.last_sync ? `Billing PC last updated ${ago(d.last_sync)}` : 'Waiting for the first upload from the billing PC';
+  $('syncInfo').textContent = (d.last_sync ? `Billing PC last updated ${ago(d.last_sync)}` : 'Waiting for the first upload from the billing PC')
+    + ` · India time (${SHOP_TZ_LABEL}) ${fmtTime(new Date())}`;
   const stale = d.last_sync && Date.now() - new Date(d.last_sync) > 3 * 3600e3;
-  $('staleWarn').innerHTML = stale && new Date().getHours() >= 9 && new Date().getHours() < 21
+  $('staleWarn').innerHTML = stale && shopHour() >= 9 && shopHour() < 21
     ? `<div class="status warn">No update from the billing PC for ${ago(d.last_sync).replace(' ago', '')}. It may be switched off or offline; punches made there will appear once it is back online.</div>` : '';
 
-  $('todayTitle').textContent = 'Today · ' + new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  $('todayTitle').textContent = 'Today in India · ' + new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: SHOP_TZ });
   // Latest punch of each employee today
   const latest = {};
   d.punches.forEach((p) => { if (!latest[p.employee_id] || p.punch_in > latest[p.employee_id].punch_in) latest[p.employee_id] = p; });
@@ -140,7 +144,7 @@ $('runReport').onclick = loadReport;
 $('empFilter').onchange = loadReport;
 
 $('csv').onclick = () => {
-  const lines = [['Employee', 'Date', 'Punch in', 'Punch out', 'Hours', 'Edited']];
+  const lines = [['Employee', 'Date (IST)', 'Punch in (IST)', 'Punch out (IST)', 'Hours', 'Edited']];
   reportData.slice().reverse().forEach((r) => lines.push([r.name, r.day, fmtTime(r.punch_in), r.punch_out ? fmtTime(r.punch_out) : '',
     r.punch_out ? hoursNum(r.punch_in, r.punch_out).toFixed(2) : '', r.edited ? 'yes' : '']));
   const csv = lines.map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
